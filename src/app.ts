@@ -7,7 +7,9 @@ import { logger } from 'hono/logger';
 import { calendarJobRoutes, calendarPublicRoutes } from './calendars';
 import { db } from './db/client';
 import { env, type Env } from './env';
+import { mcpRoutes } from './mcp/routes';
 import { syncRoutes } from './routes/sync';
+import { v1Routes } from './routes/v1';
 
 /**
  * The HTTP app for a SERVICE_ROLE. One image serves everything today (`all`); the calendar module
@@ -20,8 +22,8 @@ export function createApp(role: Env['SERVICE_ROLE']) {
     .use(
       cors({
         origin: env.CORS_ORIGINS,
-        allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-        allowHeaders: ['Authorization', 'Content-Type'],
+        allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+        allowHeaders: ['Authorization', 'Content-Type', 'X-Time-Zone'],
         maxAge: 600,
       }),
     )
@@ -30,7 +32,11 @@ export function createApp(role: Env['SERVICE_ROLE']) {
       return c.json({ ok: true, role });
     });
 
-  if (role !== 'sync') app.route('/sync', syncRoutes);
+  if (role !== 'sync') {
+    app.route('/sync', syncRoutes);
+    app.route('/v1', v1Routes);
+    app.route('/', mcpRoutes);
+  }
   if (role !== 'api') {
     app.route('/', calendarPublicRoutes);
     app.route('/jobs/calendar', calendarJobRoutes);

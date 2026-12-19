@@ -10,6 +10,8 @@ const schema = z.object({
   DATABASE_URL: z.string().default('postgresql://postgres:postgres@127.0.0.1:54322/postgres'),
   SUPABASE_URL: z.string().default('http://127.0.0.1:54321'),
   SUPABASE_JWT_SECRET: z.string().optional(),
+  /** This API's public URL (https://…), for OAuth discovery. Unset: taken from the request. */
+  PUBLIC_URL: z.string().url().optional(),
   CORS_ORIGINS: z
     .string()
     .default('http://localhost:5173')

@@ -47,6 +47,8 @@ export interface Rejection {
 }
 
 class Rejected extends Error {}
+/** Undoes an atomic batch (see applyBatch). */
+class RollBack extends Error {}
 
 function isPermanentDbError(e: unknown): boolean {
   const code =
@@ -126,22 +128,41 @@ async function applyChange(tx: Tx, userId: string, change: Change): Promise<Cale
   return null;
 }
 
-export async function applyBatch(userId: string, batch: Change[]): Promise<Rejection[]> {
+/**
+ * Applies an upload. Each change is applied on its own: a rejected one is skipped and reported
+ * (an app's queue can't retry it). `atomic` (the /v1 API): the first rejection undoes the whole
+ * batch, and is the only one reported.
+ */
+export async function applyBatch(
+  userId: string,
+  batch: Change[],
+  { atomic = false }: { atomic?: boolean } = {},
+): Promise<Rejection[]> {
   const rejected: Rejection[] = [];
   const jobs: CalendarJob[] = [];
-  await asUser(userId, async (tx) => {
-    for (const [index, change] of batch.entries()) {
-      try {
-        const job = await tx.transaction((sp) => applyChange(sp, userId, change));
-        if (job) jobs.push(job);
-      } catch (e) {
-        if (!(e instanceof Rejected) && !isPermanentDbError(e)) throw e;
-        const reason =
-          e instanceof Error ? (e.cause instanceof Error ? e.cause.message : e.message) : String(e);
-        rejected.push({ index, type: change.type, id: change.id, reason });
+  try {
+    await asUser(userId, async (tx) => {
+      for (const [index, change] of batch.entries()) {
+        try {
+          const job = await tx.transaction((sp) => applyChange(sp, userId, change));
+          if (job) jobs.push(job);
+        } catch (e) {
+          if (!(e instanceof Rejected) && !isPermanentDbError(e)) throw e;
+          const reason =
+            e instanceof Error
+              ? e.cause instanceof Error
+                ? e.cause.message
+                : e.message
+              : String(e);
+          rejected.push({ index, type: change.type, id: change.id, reason });
+          if (atomic) throw new RollBack();
+        }
       }
-    }
-  });
+    });
+  } catch (e) {
+    if (!(e instanceof RollBack)) throw e;
+    return rejected;
+  }
   // Only after the commit, so the job sees the change.
   for (const job of jobs) await enqueueCalendarJob(job);
   return rejected;
